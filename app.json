@@ -1,0 +1,393 @@
+import React, { useState, useEffect } from 'react';
+import { 
+  StyleSheet, Text, View, SafeAreaView, TextInput, TouchableOpacity, 
+  FlatList, Modal, Alert, Share, KeyboardAvoidingView, Platform, StatusBar 
+} from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+// COLORES Y ESTILOS GLOBALES
+const COLORS = {
+  primary: '#007AFF', // Azul iOS
+  bg: '#F2F2F7',      // Fondo gris claro iOS
+  card: '#FFFFFF',
+  text: '#000000',
+  gray: '#8E8E93',
+  red: '#FF3B30',
+  green: '#34C759'
+};
+
+export default function App() {
+  // ESTADOS
+  const [view, setView] = useState('home'); // home, add, settings
+  const [accounts, setAccounts] = useState([]);
+  const [transactions, setTransactions] = useState([]);
+  const [totalBalance, setTotalBalance] = useState(0);
+
+  // ESTADOS FORMULARIO
+  const [amount, setAmount] = useState('');
+  const [desc, setDesc] = useState('');
+  const [type, setType] = useState('expense'); // expense, income
+  const [selectedAccount, setSelectedAccount] = useState(null);
+  
+  // ESTADOS NUEVA CUENTA
+  const [newAccName, setNewAccName] = useState('');
+  const [newAccCurrency, setNewAccCurrency] = useState('USD');
+
+  // CARGAR DATOS AL INICIAR
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  // CALCULAR BALANCE CUANDO CAMBIAN CUENTAS
+  useEffect(() => {
+    const total = accounts.reduce((sum, acc) => sum + acc.balance, 0);
+    setTotalBalance(total);
+  }, [accounts]);
+
+  // --- LOGICA DE ALMACENAMIENTO ---
+  const saveData = async (newAccounts, newTransactions) => {
+    try {
+      const data = { accounts: newAccounts, transactions: newTransactions };
+      await AsyncStorage.setItem('@finanzas_data', JSON.stringify(data));
+    } catch (e) {
+      Alert.alert("Error", "No se pudo guardar la información");
+    }
+  };
+
+  const loadData = async () => {
+    try {
+      const jsonValue = await AsyncStorage.getItem('@finanzas_data');
+      if (jsonValue != null) {
+        const data = JSON.parse(jsonValue);
+        setAccounts(data.accounts || []);
+        setTransactions(data.transactions || []);
+      } else {
+        // Datos iniciales de ejemplo
+        const initialAcc = [{ id: 1, name: 'Efectivo', currency: 'USD', balance: 0 }];
+        setAccounts(initialAcc);
+        saveData(initialAcc, []);
+      }
+    } catch (e) {
+      console.log(e);
+    }
+  };
+
+  // --- FUNCIONES ---
+  const addAccount = () => {
+    if (!newAccName) return Alert.alert("Falta nombre", "Escribe un nombre para la cuenta");
+    
+    const newAcc = {
+      id: Date.now(),
+      name: newAccName,
+      currency: newAccCurrency,
+      balance: 0
+    };
+    
+    const updatedAccounts = [...accounts, newAcc];
+    setAccounts(updatedAccounts);
+    saveData(updatedAccounts, transactions);
+    setNewAccName('');
+    Alert.alert("Éxito", "Cuenta creada");
+  };
+
+  const addTransaction = () => {
+    if (!amount || !desc || !selectedAccount) return Alert.alert("Error", "Completa todos los campos");
+    
+    const valAmount = parseFloat(amount);
+    const accId = selectedAccount;
+    
+    // Actualizar saldo de cuenta
+    const updatedAccounts = accounts.map(acc => {
+      if (acc.id === accId) {
+        return { 
+          ...acc, 
+          balance: type === 'income' ? acc.balance + valAmount : acc.balance - valAmount 
+        };
+      }
+      return acc;
+    });
+
+    // Registrar transacción
+    const newTx = {
+      id: Date.now(),
+      accountId: accId,
+      type,
+      amount: valAmount,
+      desc,
+      date: new Date().toLocaleDateString()
+    };
+
+    const updatedTransactions = [newTx, ...transactions];
+
+    setAccounts(updatedAccounts);
+    setTransactions(updatedTransactions);
+    saveData(updatedAccounts, updatedTransactions);
+
+    // Reset y volver
+    setAmount('');
+    setDesc('');
+    setView('home');
+  };
+
+  const exportBackup = async () => {
+    try {
+      const data = JSON.stringify({ accounts, transactions });
+      await Share.share({
+        message: data,
+      });
+    } catch (error) {
+      Alert.alert(error.message);
+    }
+  };
+
+  const clearData = () => {
+    Alert.alert(
+      "Borrar Todo",
+      "¿Estás seguro? Esto no se puede deshacer.",
+      [
+        { text: "Cancelar", style: "cancel" },
+        { text: "Borrar", style: "destructive", onPress: async () => {
+          await AsyncStorage.clear();
+          setAccounts([]);
+          setTransactions([]);
+          loadData(); // Recargar default
+        }}
+      ]
+    );
+  };
+
+  // --- RENDERIZADO DE PANTALLAS ---
+
+  const renderHome = () => (
+    <View style={styles.content}>
+      <View style={styles.header}>
+        <Text style={styles.headerLabel}>Balance Total</Text>
+        <Text style={styles.balanceTotal}>${totalBalance.toFixed(2)}</Text>
+      </View>
+
+      <Text style={styles.sectionTitle}>Mis Cuentas</Text>
+      <View style={{maxHeight: 200}}>
+        <FlatList 
+          data={accounts}
+          keyExtractor={item => item.id.toString()}
+          renderItem={({item}) => (
+            <View style={styles.cardItem}>
+              <Text style={styles.cardTitle}>{item.name}</Text>
+              <Text style={styles.cardValue}>{item.currency} {item.balance.toFixed(2)}</Text>
+            </View>
+          )}
+        />
+      </View>
+
+      <Text style={styles.sectionTitle}>Últimos Movimientos</Text>
+      <FlatList 
+        data={transactions}
+        keyExtractor={item => item.id.toString()}
+        renderItem={({item}) => (
+          <View style={styles.rowItem}>
+            <View>
+              <Text style={styles.rowTitle}>{item.desc}</Text>
+              <Text style={styles.rowSub}>{item.date}</Text>
+            </View>
+            <Text style={[styles.rowValue, {color: item.type === 'income' ? COLORS.green : COLORS.text}]}>
+              {item.type === 'income' ? '+' : '-'}${item.amount.toFixed(2)}
+            </Text>
+          </View>
+        )}
+      />
+    </View>
+  );
+
+  const renderAdd = () => (
+    <View style={styles.content}>
+      <Text style={styles.screenTitle}>Nueva Transacción</Text>
+      
+      <View style={styles.typeSelector}>
+        <TouchableOpacity 
+          style={[styles.typeBtn, type === 'expense' && styles.typeBtnActive]} 
+          onPress={() => setType('expense')}>
+          <Text style={[styles.typeText, type === 'expense' && {color:'white'}]}>Gasto</Text>
+        </TouchableOpacity>
+        <TouchableOpacity 
+          style={[styles.typeBtn, type === 'income' && styles.typeBtnActive, type === 'income' && {backgroundColor: COLORS.green}]} 
+          onPress={() => setType('income')}>
+          <Text style={[styles.typeText, type === 'income' && {color:'white'}]}>Ingreso</Text>
+        </TouchableOpacity>
+      </View>
+
+      <View style={styles.inputGroup}>
+        <Text style={styles.label}>Monto</Text>
+        <TextInput 
+          style={styles.input} 
+          placeholder="0.00" 
+          keyboardType="numeric"
+          value={amount}
+          onChangeText={setAmount}
+        />
+      </View>
+
+      <View style={styles.inputGroup}>
+        <Text style={styles.label}>Concepto</Text>
+        <TextInput 
+          style={styles.input} 
+          placeholder="Ej. Comida, Salario" 
+          value={desc}
+          onChangeText={setDesc}
+        />
+      </View>
+
+      <View style={styles.inputGroup}>
+        <Text style={styles.label}>Cuenta</Text>
+        <View style={styles.accountTags}>
+          {accounts.map(acc => (
+            <TouchableOpacity 
+              key={acc.id} 
+              style={[styles.accTag, selectedAccount === acc.id && styles.accTagActive]}
+              onPress={() => setSelectedAccount(acc.id)}
+            >
+              <Text style={[styles.accTagText, selectedAccount === acc.id && {color:'white'}]}>{acc.name}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </View>
+
+      <TouchableOpacity style={styles.bigButton} onPress={addTransaction}>
+        <Text style={styles.bigButtonText}>Guardar</Text>
+      </TouchableOpacity>
+    </View>
+  );
+
+  const renderSettings = () => (
+    <View style={styles.content}>
+      <Text style={styles.screenTitle}>Ajustes</Text>
+
+      <View style={styles.card}>
+        <Text style={styles.cardHeader}>Crear Nueva Cuenta</Text>
+        <TextInput 
+          style={styles.input} 
+          placeholder="Nombre (Ej. Banco X)" 
+          value={newAccName}
+          onChangeText={setNewAccName}
+        />
+        <View style={{flexDirection:'row', justifyContent:'space-between', marginTop: 10}}>
+           <TextInput 
+            style={[styles.input, {width: '30%'}]} 
+            placeholder="Moneda" 
+            value={newAccCurrency}
+            onChangeText={setNewAccCurrency}
+          />
+          <TouchableOpacity style={[styles.smallBtn, {width:'65%'}]} onPress={addAccount}>
+            <Text style={styles.smallBtnText}>Agregar Cuenta</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      <View style={[styles.card, {marginTop: 20}]}>
+        <Text style={styles.cardHeader}>Datos</Text>
+        <TouchableOpacity style={styles.actionBtn} onPress={exportBackup}>
+          <Text style={styles.actionBtnText}>📤 Exportar Backup (Copiar/Compartir)</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={[styles.actionBtn, {marginTop:10}]} onPress={() => Alert.alert("Info", "Para restaurar, pega el JSON en una futura actualización de la app.")}>
+          <Text style={styles.actionBtnText}>📥 Restaurar (Próximamente)</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={[styles.actionBtn, {marginTop:20, backgroundColor: '#FFE5E5'}]} onPress={clearData}>
+          <Text style={[styles.actionBtnText, {color: COLORS.red}]}>🗑 Borrar Todo</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+
+  return (
+    <SafeAreaView style={styles.container}>
+      <StatusBar barStyle="dark-content" />
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{flex:1}}>
+        
+        {/* VIEW CONTAINER */}
+        <View style={styles.mainArea}>
+          {view === 'home' && renderHome()}
+          {view === 'add' && renderAdd()}
+          {view === 'settings' && renderSettings()}
+        </View>
+
+        {/* BOTTOM NAVIGATION */}
+        <View style={styles.navBar}>
+          <TouchableOpacity style={styles.navItem} onPress={() => setView('home')}>
+            <Text style={[styles.navIcon, view==='home' && styles.activeNav]}>🏠</Text>
+            <Text style={[styles.navText, view==='home' && styles.activeNav]}>Inicio</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.navItem} onPress={() => setView('add')}>
+            <View style={styles.addButton}>
+              <Text style={styles.plusIcon}>+</Text>
+            </View>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.navItem} onPress={() => setView('settings')}>
+            <Text style={[styles.navIcon, view==='settings' && styles.activeNav]}>⚙️</Text>
+            <Text style={[styles.navText, view==='settings' && styles.activeNav]}>Ajustes</Text>
+          </TouchableOpacity>
+        </View>
+
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: COLORS.bg },
+  mainArea: { flex: 1, padding: 20 },
+  content: { flex: 1 },
+  
+  // Headers
+  header: { marginBottom: 20, marginTop: 10 },
+  headerLabel: { fontSize: 16, color: COLORS.gray, fontWeight: '600' },
+  balanceTotal: { fontSize: 40, fontWeight: '800', color: COLORS.text },
+  sectionTitle: { fontSize: 20, fontWeight: '700', marginBottom: 10, marginTop: 20 },
+  screenTitle: { fontSize: 30, fontWeight: '800', marginBottom: 20 },
+
+  // Cards & Lists
+  cardItem: { backgroundColor: COLORS.card, padding: 15, borderRadius: 12, marginBottom: 10, flexDirection: 'row', justifyContent:'space-between', shadowColor:'#000', shadowOpacity:0.05, shadowRadius:5, elevation:2 },
+  cardTitle: { fontSize: 16, fontWeight: '600' },
+  cardValue: { fontSize: 16, fontWeight: '500', color: COLORS.gray },
+  
+  rowItem: { backgroundColor: COLORS.card, padding: 15, borderBottomWidth: 1, borderBottomColor: '#f0f0f0', flexDirection: 'row', justifyContent:'space-between', alignItems:'center' },
+  rowTitle: { fontSize: 16, fontWeight: '500' },
+  rowSub: { fontSize: 12, color: COLORS.gray, marginTop: 4 },
+  rowValue: { fontSize: 16, fontWeight: '600' },
+
+  // Inputs
+  inputGroup: { marginBottom: 15 },
+  label: { fontSize: 14, fontWeight: '600', marginBottom: 5, color: COLORS.gray },
+  input: { backgroundColor: COLORS.card, padding: 15, borderRadius: 10, fontSize: 16, borderWidth: 1, borderColor: '#ddd' },
+  
+  // Type Selector
+  typeSelector: { flexDirection: 'row', marginBottom: 20, backgroundColor: '#E5E5EA', borderRadius: 10, padding: 2 },
+  typeBtn: { flex: 1, padding: 10, alignItems: 'center', borderRadius: 8 },
+  typeBtnActive: { backgroundColor: COLORS.red, shadowColor:'#000', shadowOpacity:0.1, shadowRadius:2 },
+  typeText: { fontWeight: '700', fontSize: 14 },
+
+  // Account Tags
+  accountTags: { flexDirection: 'row', flexWrap: 'wrap' },
+  accTag: { paddingHorizontal: 15, paddingVertical: 8, backgroundColor: '#E0E0E0', borderRadius: 20, marginRight: 10, marginBottom: 10 },
+  accTagActive: { backgroundColor: COLORS.primary },
+  accTagText: { fontWeight: '600', fontSize: 14 },
+
+  // Buttons
+  bigButton: { backgroundColor: COLORS.primary, padding: 18, borderRadius: 15, alignItems: 'center', marginTop: 10 },
+  bigButtonText: { color: 'white', fontSize: 18, fontWeight: '700' },
+  smallBtn: { backgroundColor: COLORS.primary, justifyContent:'center', alignItems:'center', borderRadius: 10 },
+  smallBtnText: { color:'white', fontWeight:'600'},
+  
+  // Settings
+  card: { backgroundColor: COLORS.card, padding: 20, borderRadius: 15, shadowOpacity: 0.05, shadowRadius: 5 },
+  cardHeader: { fontSize: 18, fontWeight: '700', marginBottom: 15 },
+  actionBtn: { padding: 15, backgroundColor: '#F0F0F5', borderRadius: 10, alignItems: 'center' },
+  actionBtnText: { fontWeight: '600', fontSize: 15 },
+
+  // NavBar
+  navBar: { flexDirection: 'row', backgroundColor: 'rgba(255,255,255,0.9)', borderTopWidth: 1, borderTopColor: '#ddd', paddingBottom: 20, paddingTop: 10, justifyContent: 'space-around', alignItems: 'center' },
+  navItem: { alignItems: 'center', flex: 1 },
+  navIcon: { fontSize: 24, marginBottom: 2, color: '#C7C7CC' },
+  navText: { fontSize: 10, color: '#C7C7CC', fontWeight: '600' },
+  activeNav: { color: COLORS.primary },
+  addButton: { width: 50, height: 50, borderRadius: 25, backgroundColor: COLORS.primary, justifyContent: 'center', alignItems: 'center', marginTop: -25, shadowColor: COLORS.primary, shadowOpacity: 0.4, shadowRadius: 8, shadowOffset: {height:4, width:0} },
+  plusIcon: { color: 'white', fontSize: 30, fontWeight: '400' }
+});
